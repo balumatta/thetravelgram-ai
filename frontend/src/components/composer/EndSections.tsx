@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PHOTO_ACCEPT, uploadErrorMessage } from "../../lib/photos";
 import AutoTextarea from "./AutoTextarea";
 import { newSectionId, SECTION_TYPES, type EndSection, type SectionKind } from "./convert";
 
@@ -18,14 +19,14 @@ export default function EndSections({ sections, onChange, upload, onError }: Pro
   const pickPhoto = (done: (url: string) => void) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = "image/*";
+    input.accept = PHOTO_ACCEPT;
     input.onchange = async () => {
       const file = input.files?.[0];
       if (!file) return;
       try {
         done(await upload(file));
-      } catch {
-        onError("Couldn't upload the photo. Check that the backend is running.");
+      } catch (err) {
+        onError(uploadErrorMessage(err, "Couldn't upload the photo. Check that the backend is running."));
       }
     };
     input.click();

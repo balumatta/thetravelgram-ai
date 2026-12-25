@@ -1,9 +1,10 @@
 import { Node } from "@tiptap/core";
+import { imageSize, isPhoto, PHOTO_ACCEPT, toWebPhoto, uploadErrorMessage } from "../../lib/photos";
 
 /**
  * Photo gallery block. Stored as:
  *   <div data-gallery><figure data-kind="image"><img src width height><figcaption>…</figcaption></figure>…</div>
- * Published: an adaptive grid (up to 3×2); more than 6 photos become a carousel of 3×2 pages (richHtml.ts).
+ * Published: a carousel showing one photo at a time (richHtml.ts).
  * Editor: a tile grid with "+" to add photos, and move/remove on each photo.
  */
 
@@ -19,34 +20,18 @@ interface GalleryOptions {
   onError: (message: string) => void;
 }
 
-/** Real pixel size of a local image file, so the published grid can keep aspect ratios. */
-export function imageSize(file: File): Promise<{ width?: number; height?: number }> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      resolve({ width: img.naturalWidth, height: img.naturalHeight });
-      URL.revokeObjectURL(url);
-    };
-    img.onerror = () => {
-      resolve({});
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
-  });
-}
-
 /** Upload image files in parallel; failed ones are reported and skipped. */
 export async function uploadImages(files: File[], upload: GalleryOptions["upload"], onError: GalleryOptions["onError"]) {
   const results = await Promise.all(
     files
-      .filter((f) => f.type.startsWith("image/"))
+      .filter(isPhoto)
       .map(async (f) => {
         try {
-          const [src, size] = await Promise.all([upload(f), imageSize(f)]);
+          const photo = await toWebPhoto(f);
+          const [src, size] = await Promise.all([upload(photo), imageSize(photo)]);
           return { src, ...size } as GalleryImage;
-        } catch {
-          onError(`Couldn't upload ${f.name}. Check that the backend is running.`);
+        } catch (err) {
+          onError(uploadErrorMessage(err, `Couldn't upload ${f.name}. Check that the backend is running.`));
           return null;
         }
       }),
@@ -57,7 +42,7 @@ export async function uploadImages(files: File[], upload: GalleryOptions["upload
 export function pickImages(onFiles: (files: File[]) => void) {
   const input = document.createElement("input");
   input.type = "file";
-  input.accept = "image/*";
+  input.accept = PHOTO_ACCEPT;
   input.multiple = true;
   input.onchange = () => input.files?.length && onFiles(Array.from(input.files));
   input.click();
@@ -164,8 +149,7 @@ export const Gallery = Node.create<GalleryOptions>({
         const head = document.createElement("div");
         head.className = "cmp-gal-head";
         const label = document.createElement("span");
-        const pages = Math.ceil(list.length / 6);
-        label.textContent = `Gallery · ${list.length} photo${list.length === 1 ? "" : "s"}${pages > 1 ? ` · carousel of ${pages} pages` : ""}`;
+        label.textContent = `Gallery · ${list.length} photo${list.length === 1 ? "" : "s"}`;
         head.append(
           label,
           button("+ Add photos", "Add photos", add, "is-add"),
@@ -211,7 +195,7 @@ export const Gallery = Node.create<GalleryOptions>({
 
         const hint = document.createElement("p");
         hint.className = "cmp-gal-hint";
-        hint.textContent = "Up to 6 photos show as a grid; more turn into a swipeable carousel of 3 × 2 pages.";
+        hint.textContent = "Readers see one photo at a time. They can swipe, and it moves on by itself.";
         dom.append(head, grid, hint);
       };
 

@@ -1,0 +1,31 @@
+/* Cover crop dialog (used by the composer and the draft preview). */
+.crp-overlay {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 16px;
+  background: rgba(20, 16, 15, .72); overflow-y: auto; font-family: var(--font-inter, Inter, system-ui, sans-serif);
+}
+.crp-panel { width: min(560px, 100%); background: #fff; color: #1C1819; border-radius: 16px; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
+.crp-panel h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.crp-panel p { margin: 6px 0 14px; font-size: 13px; line-height: 1.5; color: #6E6763; }
+.crp-stage-wrap { display: flex; justify-content: center; background: #1F1B1A; border-radius: 10px; padding: 10px; }
+.crp-stage { position: relative; overflow: hidden; line-height: 0; user-select: none; }
+.crp-stage img { display: block; max-width: 100%; max-height: 56vh; }
+.crp-box {
+  position: absolute; box-sizing: border-box; border: 2px solid #fff; cursor: move; touch-action: none;
+  box-shadow: 0 0 0 9999px rgba(0,0,0,.6);
+}
+.crp-box:focus-visible { outline: 2px solid #35C4B4; outline-offset: 1px; }
+/* Visible in every layout: covers show between 4:3 (sides trimmed) and 2:1 (top and bottom trimmed). */
+.crp-safe { position: absolute; inset: 12.5% 5.5%; border: 1px dashed rgba(255,255,255,.75); pointer-events: none; }
+.crp-handle { position: absolute; width: 28px; height: 28px; touch-action: none; }
+.crp-handle::after { content: ""; position: absolute; inset: 7px; background: #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.crp-handle.is-nw { left: -14px; top: -14px; cursor: nwse-resize; }
+.crp-handle.is-ne { right: -14px; top: -14px; cursor: nesw-resize; }
+.crp-handle.is-sw { left: -14px; bottom: -14px; cursor: nesw-resize; }
+.crp-handle.is-se { right: -14px; bottom: -14px; cursor: nwse-resize; }
+.crp-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.crp-actions button {
+  border: 0; border-radius: 999px; padding: 9px 18px; font: 600 13px inherit; font-family: inherit; cursor: pointer;
+  background: #EFEBE6; color: #1C1819;
+}
+.crp-actions button.is-primary { background: #0F8A7E; color: #fff; }
+.crp-actions button:disabled { opacity: .6; cursor: default; }

@@ -43,6 +43,44 @@ function PeopleList({ people }: { people: Array<{ name: string; role?: string; i
   );
 }
 
+const SLIDE_MS = 4000;
+
+const slides = (gal: HTMLElement) => Array.from(gal.querySelectorAll<HTMLElement>(".tg-gal-item"));
+
+/** The scroll position that puts a slide in the middle. */
+const centre = (track: HTMLElement, slide: HTMLElement) => slide.offsetLeft + slide.offsetWidth / 2 - track.clientWidth / 2;
+
+function currentSlide(gal: HTMLElement) {
+  const track = gal.querySelector<HTMLElement>(".tg-gal-track")!;
+  const distance = slides(gal).map((slide) => Math.abs(centre(track, slide) - track.scrollLeft));
+  return distance.indexOf(Math.min(...distance));
+}
+
+/** Go to a photo, wrapping at both ends. The wrap jumps, rather than rewinding through every photo. */
+function showSlide(gal: HTMLElement, to: number) {
+  const track = gal.querySelector<HTMLElement>(".tg-gal-track")!;
+  const all = slides(gal);
+  const next = (to + all.length) % all.length;
+  track.scrollTo({ left: centre(track, all[next]), behavior: Math.abs(next - currentSlide(gal)) > 1 && next !== to ? "instant" : "smooth" });
+}
+
+function syncCarousel(gal: HTMLElement) {
+  const i = currentSlide(gal);
+  const all = slides(gal);
+  all.forEach((slide, k) => slide.classList.toggle("is-on", k === i));
+  gal.querySelectorAll(".tg-gal-dot").forEach((d, k) => d.classList.toggle("is-on", k === i));
+  const count = gal.querySelector(".tg-gal-count");
+  if (count) count.textContent = `${i + 1} / ${all.length}`;
+}
+
+function setPaused(gal: HTMLElement, paused: boolean) {
+  gal.classList.toggle("is-paused", paused);
+  const b = gal.querySelector(".tg-gal-play");
+  if (!b) return;
+  b.textContent = paused ? "▶" : "❚❚";
+  b.setAttribute("aria-label", paused ? "Play slideshow" : "Pause slideshow");
+}
+
 /** Published look for a rich-text blog: split hero, story with a route rail, then the end sections. */
 export default function RichBlogView({ title, subtitle, bannerUrl, html, sections, kicker, facts }: Props) {
   // Sanitizing needs the DOM, so it runs after mount.
@@ -74,35 +112,74 @@ export default function RichBlogView({ title, subtitle, bannerUrl, html, section
     return () => window.removeEventListener("message", onMsg);
   }, []);
 
-  // Gallery carousels: arrows/dots page the track; the active dot follows swipes. Delegated from the article.
-  const syncCarousel = (gal: HTMLElement) => {
-    const track = gal.querySelector<HTMLElement>(".tg-gal-track");
-    if (!track) return;
-    const dots = Array.from(gal.querySelectorAll<HTMLElement>(".tg-gal-dot"));
-    const p = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
-    dots.forEach((d, i) => d.classList.toggle("is-on", i === p));
-    gal.classList.toggle("at-start", p === 0);
-    gal.classList.toggle("at-end", p >= dots.length - 1);
-  };
+  // Gallery carousels: arrows/dots move the track; the active dot follows swipes. Delegated from the article.
   const carouselClick = (target: HTMLElement) => {
-    const ctl = target.closest<HTMLElement>(".tg-gal-nav, .tg-gal-dot");
+    // Tapping a dimmed neighbour brings it to the middle; the photo in the middle opens full screen.
+    const side = target.closest<HTMLElement>(".tg-gal.is-carousel .tg-gal-item:not(.is-on)");
+    if (side) {
+      const gal = side.closest<HTMLElement>(".tg-gal")!;
+      showSlide(gal, slides(gal).indexOf(side));
+      return true;
+    }
+    const ctl = target.closest<HTMLElement>(".tg-gal-nav, .tg-gal-dot, .tg-gal-play");
     const gal = ctl?.closest<HTMLElement>(".tg-gal");
-    const track = gal?.querySelector<HTMLElement>(".tg-gal-track");
-    if (!ctl || !gal || !track) return false;
-    const pages = gal.querySelectorAll(".tg-gal-dot").length;
-    const cur = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
-    const to = ctl.classList.contains("tg-gal-dot") ? Number(ctl.dataset.page) : cur + (ctl.classList.contains("is-next") ? 1 : -1);
-    track.scrollTo({ left: Math.max(0, Math.min(to, pages - 1)) * track.clientWidth, behavior: "smooth" });
+    if (!ctl || !gal) return false;
+    if (ctl.classList.contains("tg-gal-play")) setPaused(gal, !gal.classList.contains("is-paused"));
+    else if (ctl.classList.contains("tg-gal-dot")) showSlide(gal, Number(ctl.dataset.slide));
+    else showSlide(gal, currentSlide(gal) + (ctl.classList.contains("is-next") ? 1 : -1));
     return true;
   };
-  useEffect(() => {
-    articleRef.current?.querySelectorAll<HTMLElement>(".tg-gal.is-carousel").forEach(syncCarousel);
-  }, [storyHtml]);
 
   // ── Photo preview ──
   const articleRef = useRef<HTMLElement>(null);
   const [photos,setPhotos] = useState<Array<{ src: string; caption: string }>>([]);
   const [open, setOpen] = useState<number | null>(null);
+  const previewOpen = useRef(false);
+  previewOpen.current = open != null;
+
+  // Auto-swipe the galleries that are on screen. It waits while the reader is using one.
+  useEffect(() => {
+    const gals = Array.from(articleRef.current?.querySelectorAll<HTMLElement>(".tg-gal.is-carousel") ?? []);
+    if (!gals.length) return;
+    const visible = new Set<Element>();
+    const seen = new IntersectionObserver(
+      (entries) => entries.forEach((e) => (e.intersectionRatio >= 0.6 ? visible.add(e.target) : visible.delete(e.target))),
+      { threshold: 0.6 },
+    );
+    const state = new Map(gals.map((g) => [g, { due: Date.now() + SLIDE_MS, left: 0 }]));
+    const hold = (e: Event) => {
+      const s = state.get(e.currentTarget as HTMLElement)!;
+      s.due = Date.now() + SLIDE_MS * 2;
+    };
+    const canHover = window.matchMedia("(hover: hover)").matches;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    gals.forEach((g) => {
+      seen.observe(g);
+      showSlide(g, currentSlide(g));
+      syncCarousel(g);
+      if (calm) setPaused(g, true);
+      g.addEventListener("pointerdown", hold);
+    });
+    const timer = setInterval(() => {
+      const now = Date.now();
+      state.forEach((s, g) => {
+        const left = g.querySelector(".tg-gal-track")!.scrollLeft;
+        const busy = left !== s.left || !visible.has(g) || document.hidden || previewOpen.current
+          || g.classList.contains("is-paused") || (canHover && g.matches(":hover")) || !!g.querySelector(":focus-visible");
+        s.left = left;
+        if (busy) s.due = Math.max(s.due, now + SLIDE_MS);
+        else if (now >= s.due) {
+          s.due = now + SLIDE_MS;
+          showSlide(g, currentSlide(g) + 1);
+        }
+      });
+    }, 250);
+    return () => {
+      clearInterval(timer);
+      seen.disconnect();
+      gals.forEach((g) => g.removeEventListener("pointerdown", hold));
+    };
+  }, [storyHtml]);
   useEffect(() => {
     const article = articleRef.current;
     if (!article) return;
@@ -172,6 +249,10 @@ export default function RichBlogView({ title, subtitle, bannerUrl, html, section
               onScrollCapture={(e) => {
                 const t = e.target as HTMLElement;
                 if (t.classList?.contains("tg-gal-track")) syncCarousel(t.closest<HTMLElement>(".tg-gal")!);
+              }}
+              onLoadCapture={(e) => {
+                const im = e.target as HTMLImageElement;
+                if (im.classList?.contains("tg-gal-photo")) im.parentElement!.style.aspectRatio = `${im.naturalWidth} / ${im.naturalHeight}`;
               }}
               onKeyDown={(e) => {
                 if ((e.key === "Enter" || e.key === " ") && openFrom(e.target as HTMLElement)) e.preventDefault();
