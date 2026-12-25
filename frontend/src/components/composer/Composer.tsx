@@ -7,7 +7,9 @@ import Placeholder from "@tiptap/extension-placeholder";
 import { BackgroundColor, Color, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import { NodeSelection } from "@tiptap/pm/state";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isPhoto, needsCoverCrop, PHOTO_ACCEPT, toWebPhoto, uploadErrorMessage } from "../../lib/photos";
 import type { BlogSection } from "../BlogRenderer";
+import CoverCropper from "../CoverCropper";
 import AutoTextarea from "./AutoTextarea";
 import { fromEndSections, type EndSection } from "./convert";
 import EndSections from "./EndSections";
@@ -133,6 +135,8 @@ const Icon = {
 
 // ── Composer ─────────────────────────────────────────────────
 
+const isMedia = (f: File) => isPhoto(f) || f.type.startsWith("video/");
+
 /** Toolbar button that opens a row of colour swatches (text colour or highlight). */
 function SwatchMenu({
   title,
@@ -232,6 +236,7 @@ export default function Composer({
   const [linkValue, setLinkValue] = useState("");
   const [toast, setToast] = useState("");
   const [uploading, setUploading] = useState(0);
+  const [cropping, setCropping] = useState<File | null>(null);
   const coverInput = useRef<HTMLInputElement>(null);
   const mediaInput = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -248,7 +253,7 @@ export default function Composer({
   const upload = useCallback(
     async (file: File) => {
       const form = new FormData();
-      form.append("file", file);
+      form.append("file", await toWebPhoto(file));
       form.append("blog_id", blogId ?? "general");
       const res = await fetch("/api/media/upload", { method: "POST", body: form });
       if (!res.ok) throw new Error("Upload failed");
@@ -268,7 +273,7 @@ export default function Composer({
       if (!ed) return;
       let at = pos ?? (ed.state.selection.$from.depth >= 1 ? ed.state.selection.$from.after(1) : ed.state.doc.content.size);
       for (const file of files) {
-        if (!/^(image|video)\//.test(file.type)) continue;
+        if (!isMedia(file)) continue;
         setUploading((n) => n + 1);
         try {
           const src = await uploadRef.current(file);
@@ -276,8 +281,8 @@ export default function Composer({
           const safe = Math.min(at, ed.state.doc.content.size);
           ed.view.dispatch(ed.state.tr.insert(safe, node));
           at = safe + node.nodeSize;
-        } catch {
-          showToast(`Couldn't upload ${file.name}. Check that the backend is running.`);
+        } catch (err) {
+          showToast(uploadErrorMessage(err, `Couldn't upload ${file.name}. Check that the backend is running.`));
         } finally {
           setUploading((n) => n - 1);
         }
@@ -337,7 +342,7 @@ export default function Composer({
       attributes: { class: "tg-story cmp-story", spellcheck: "true" },
       handleDrop(view, event, _slice, moved) {
         const files = Array.from(event.dataTransfer?.files ?? []);
-        if (moved || !files.some((f) => /^(image|video)\//.test(f.type))) return false;
+        if (moved || !files.some(isMedia)) return false;
         event.preventDefault();
         const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
         const $pos = view.state.doc.resolve(hit?.pos ?? view.state.doc.content.size);
@@ -346,7 +351,7 @@ export default function Composer({
       },
       handlePaste(_view, event) {
         const files = Array.from(event.clipboardData?.files ?? []);
-        if (!files.some((f) => /^(image|video)\//.test(f.type))) return false;
+        if (!files.some(isMedia)) return false;
         insertMediaRef.current(files);
         return true;
       },
@@ -474,17 +479,21 @@ export default function Composer({
   const pickMedia = (kind: "image" | "video") => {
     const input = mediaInput.current;
     if (!input) return;
-    input.accept = kind === "video" ? "video/*" : "image/*";
+    input.accept = kind === "video" ? "video/*" : PHOTO_ACCEPT;
     input.click();
   };
 
-  const pickCover = async (file: File) => {
+  /** `cropped` is set once the photo has been through the crop dialog. */
+  const pickCover = async (file: File, cropped = false) => {
+    setCropping(null);
     setUploading((n) => n + 1);
     try {
-      setBanner(await upload(file));
+      const photo = await toWebPhoto(file);
+      if (!cropped && (await needsCoverCrop(photo))) return setCropping(photo);
+      setBanner(await upload(photo));
       markDirty();
-    } catch {
-      showToast("Couldn't upload the cover. Check that the backend is running.");
+    } catch (err) {
+      showToast(uploadErrorMessage(err, "Couldn't upload the cover. Check that the backend is running."));
     } finally {
       setUploading((n) => n - 1);
     }
@@ -510,7 +519,7 @@ export default function Composer({
 
   return (
     <div className="cmp-root tg-story-scope">
-      <input ref={coverInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) pickCover(f); e.target.value = ""; }} />
+      <input ref={coverInput} type="file" accept={PHOTO_ACCEPT} hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) pickCover(f); e.target.value = ""; }} />
       <input ref={mediaInput} type="file" hidden multiple onChange={(e) => { const files = Array.from(e.target.files ?? []); e.target.value = ""; if (files.length) insertMedia(files); }} />
 
       {/* ── App bar + formatting toolbar ── */}
@@ -676,6 +685,8 @@ export default function Composer({
           }}
         />
       </main>
+
+      {cropping && <CoverCropper file={cropping} onCancel={() => setCropping(null)} onDone={(f) => pickCover(f, true)} />}
 
       {(toast || uploading > 0) && (
         <div className="cmp-toast" role="status">

@@ -286,6 +286,14 @@ class VoiceAgentView:
             return JSONResponse({"error": "S3 not configured: set S3_BUCKET"}, status_code=500)
 
         ext = os.path.splitext(file.filename)[1].lower() if file.filename else ".bin"
+        # The admin converts HEIC to JPEG before uploading; never store one, most browsers can't show it.
+        header = file.file.read(12)
+        file.file.seek(0)
+        heic_brands = (b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1", b"msf1")
+        is_heic = header[4:8] == b"ftyp" and header[8:12] in heic_brands and file.content_type != "image/avif"
+        if ext in (".heic", ".heif") or is_heic:
+            return JSONResponse({"error": "HEIC isn't supported. Reload the admin page and upload the photo again."}, status_code=415)
+
         filename = f"{uuid.uuid4().hex}{ext}"
         key = f"media/{blog_id}/{filename}"
 

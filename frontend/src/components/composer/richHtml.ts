@@ -2,7 +2,8 @@ import DOMPurify from "dompurify";
 import { SPEAKER_RE } from "./inlineHtml";
 
 const MAP_RE = /^https:\/\/www\.google\.com\/maps\/embed\?pb=[^"<>\s]+$/;
-const IG_RE = /^https?:\/\/(?:www\.)?instagram\.com\/(p|reel|tv)\/([A-Za-z0-9_-]+)\/?/;
+// Also matches the "/reels/…" and "/<username>/p/…" forms that Instagram shows in the address bar.
+const IG_RE = /^https?:\/\/(?:www\.)?instagram\.com\/(?:(?!share\/)[A-Za-z0-9_.]+\/)?(p|reels?|tv)\/([A-Za-z0-9_-]+)/;
 
 /**
  * Prepare stored story HTML for the published view (browser only):
@@ -34,7 +35,8 @@ export function prepareStoryHtml(html: string): string {
     if (!a || p.children.length !== 1 || (p.textContent ?? "").trim() !== (a.textContent ?? "").trim()) return;
     const m = (a.getAttribute("href") ?? "").match(IG_RE);
     if (!m) return;
-    const [, kind, code] = m;
+    const code = m[2];
+    const kind = m[1] === "reels" ? "reel" : m[1];
     const permalink = `https://www.instagram.com/${kind}/${code}/`;
     const fig = document.createElement("figure");
     fig.className = "ig-embed";
@@ -53,64 +55,60 @@ export function prepareStoryHtml(html: string): string {
     p.replaceWith(fig);
   });
 
-  // Gallery blocks → adaptive grid (≤ 6 photos), or a carousel of 3×2 pages with arrows and dots.
+  // Gallery blocks → one photo in the spotlight, its neighbours dimmed: swipe, arrows, dots and auto-advance (wired up in RichBlogView).
   root.querySelectorAll("div[data-gallery]").forEach((g) => {
     const items = Array.from(g.querySelectorAll("figure"))
       .map((f) => ({ img: f.querySelector("img"), cap: f.querySelector("figcaption")?.textContent?.trim() ?? "" }))
       .filter((x): x is { img: HTMLImageElement; cap: string } => !!x.img?.getAttribute("src"));
     if (!items.length) return g.remove();
-    const pages: (typeof items)[] = [];
-    for (let i = 0; i < items.length; i += 6) pages.push(items.slice(i, i + 6));
 
     const wrap = document.createElement("div");
-    wrap.className = `tg-gal ${pages.length > 1 ? "is-carousel" : ""}`;
+    wrap.className = `tg-gal ${items.length > 1 ? "is-carousel" : ""} ${items.length > 10 ? "is-many" : ""}`;
     const track = document.createElement("div");
     track.className = "tg-gal-track";
-    pages.forEach((page) => {
-      const pg = document.createElement("div");
-      pg.className = `tg-gal-page is-${page.length}`;
-      page.forEach(({ img, cap }) => {
-        const fig = document.createElement("figure");
-        fig.className = "tg-gal-item";
-        const im = document.createElement("img");
-        im.src = img.getAttribute("src")!;
-        im.alt = cap;
-        im.loading = "lazy";
-        fig.append(im);
-        if (cap) {
-          const fc = document.createElement("figcaption");
-          fc.textContent = cap;
-          fig.append(fc);
-        }
-        pg.append(fig);
-      });
-      track.append(pg);
+    items.forEach(({ img, cap }, i) => {
+      const fig = document.createElement("figure");
+      fig.className = `tg-gal-item ${i === 0 ? "is-on" : ""}`;
+      // Each slide takes its photo's shape, so portraits have no empty sides.
+      const w = Number(img.getAttribute("width"));
+      const h = Number(img.getAttribute("height"));
+      if (w && h) fig.style.aspectRatio = `${w} / ${h}`;
+      const im = document.createElement("img");
+      im.className = "tg-gal-photo";
+      im.src = img.getAttribute("src")!;
+      im.alt = cap;
+      im.loading = "lazy";
+      fig.append(im);
+      if (cap) {
+        const fc = document.createElement("figcaption");
+        fc.textContent = cap;
+        fig.append(fc);
+      }
+      track.append(fig);
     });
     wrap.append(track);
-    if (pages.length > 1) {
-      const nav = (dir: "prev" | "next", label: string, text: string) => {
+    if (items.length > 1) {
+      const button = (cls: string, label: string, text: string) => {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = `tg-gal-nav is-${dir}`;
+        b.className = cls;
         b.setAttribute("aria-label", label);
         b.textContent = text;
         return b;
       };
-      const dots = document.createElement("div");
-      dots.className = "tg-gal-dots";
-      pages.forEach((_, i) => {
-        const d = document.createElement("button");
-        d.type = "button";
-        d.className = `tg-gal-dot ${i === 0 ? "is-on" : ""}`;
-        d.setAttribute("aria-label", `Page ${i + 1} of ${pages.length}`);
-        d.dataset.page = String(i);
-        dots.append(d);
+      const bar = document.createElement("div");
+      bar.className = "tg-gal-dots";
+      bar.append(button("tg-gal-play", "Pause slideshow", "❚❚"));
+      items.forEach((_, i) => {
+        const d = button(`tg-gal-dot ${i === 0 ? "is-on" : ""}`, `Photo ${i + 1} of ${items.length}`, "");
+        d.dataset.slide = String(i);
+        bar.append(d);
       });
       const count = document.createElement("span");
       count.className = "tg-gal-count";
-      count.textContent = `${items.length} photos`;
-      dots.append(count);
-      wrap.append(nav("prev", "Previous photos", "‹"), nav("next", "Next photos", "›"), dots);
+      count.textContent = `1 / ${items.length}`;
+      bar.append(count);
+      wrap.append(button("tg-gal-nav is-prev", "Previous photo", "‹"), button("tg-gal-nav is-next", "Next photo", "›"), bar);
     }
     g.replaceWith(wrap);
   });

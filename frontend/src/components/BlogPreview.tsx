@@ -5,6 +5,8 @@ import MagazineView, { type BlogTheme } from "./MagazineView";
 import BlogRenderer, { type StructuredBlog, type BlogSection } from "./BlogRenderer";
 import dynamic from "next/dynamic";
 import { toComposerInput, type ComposerInput } from "./composer/convert";
+import CoverCropper from "./CoverCropper";
+import { needsCoverCrop, PHOTO_ACCEPT, toWebPhoto, uploadErrorMessage } from "../lib/photos";
 import RichBlogView from "./composer/RichBlogView";
 
 const Composer = dynamic(() => import("./composer/Composer"), { ssr: false });
@@ -64,6 +66,7 @@ export default function BlogPreview({
   const [showThemePicker, setShowThemePicker] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [bannerUploading, setBannerUploading] = useState(false);
+  const [cropping, setCropping] = useState<File | null>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
 
   const [composerInput, setComposerInput] = useState<ComposerInput | null>(null);
@@ -88,11 +91,15 @@ export default function BlogPreview({
     } catch {/* silent */ }
   };
 
-  const uploadBanner = async (file: File) => {
+  /** `cropped` is set once the photo has been through the crop dialog. */
+  const uploadBanner = async (file: File, cropped = false) => {
+    setCropping(null);
     setBannerUploading(true);
     try {
+      const photo = await toWebPhoto(file);
+      if (!cropped && (await needsCoverCrop(photo))) return setCropping(photo);
       const form = new FormData();
-      form.append("file", file);
+      form.append("file", photo);
       form.append("blog_id", blogId ?? "general");
       const res = await fetch("/api/media/upload", { method: "POST", body: form });
       if (!res.ok) throw new Error("Upload failed");
@@ -104,8 +111,8 @@ export default function BlogPreview({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ banner_url: url }),
       });
-    } catch {
-      alert("Banner upload failed. Is the backend running?");
+    } catch (err) {
+      alert(uploadErrorMessage(err, "Banner upload failed. Is the backend running?"));
     } finally {
       setBannerUploading(false);
     }
@@ -246,10 +253,12 @@ export default function BlogPreview({
       <input
         ref={bannerInputRef}
         type="file"
-        accept="image/*"
+        accept={PHOTO_ACCEPT}
         className="hidden"
         onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadBanner(f); e.target.value = ""; }}
       />
+
+      {cropping && <CoverCropper file={cropping} onCancel={() => setCropping(null)} onDone={(f) => uploadBanner(f, true)} />}
 
       {/* Admin toolbar */}
       <header className={`admin-font sticky top-0 z-30 backdrop-blur-md border-b shadow-sm ${theme === "night" ? "bg-slate-900/95 border-slate-800" : "bg-white/95 border-stone-100"}`}>
